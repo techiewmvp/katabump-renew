@@ -561,7 +561,14 @@ def _submit_renew(sb):
                     if (/renew/i.test(bs[i].textContent)) bs[i].click();
             })()
         """)
-    time.sleep(8)
+    for i in range(120):
+        time.sleep(1)
+        if not sb.is_element_present("div.modal.show"):
+            print(f"✅ 弹窗已关闭（{i+1}s）")
+            break
+    else:
+        print("⚠️ 等待 120 秒后弹窗仍未关闭，验证可能卡住")
+    time.sleep(5)
 
 
 def _read_expiry(sb) -> str:
