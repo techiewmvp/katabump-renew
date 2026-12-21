@@ -17,8 +17,26 @@ TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN") or ""      # tg通知bot token(可
 
 BASE_URL = "https://dashboard.katabump.com"  # 网站链接
 
+def send_ntfy(status_icon, status_text):
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        print("ℹ️ 未配置 NTFY_TOPIC，跳过 ntfy 推送。")
+        return
+    try:
+        r = requests.post("https://ntfy.sh/", json={
+            "topic": topic,
+            "title": "KataBump 续期通知",
+            "message": f"{status_icon} {status_text}",
+        }, timeout=10)
+        r.raise_for_status()
+        print("📩 ntfy 通知发送成功！")
+    except Exception as e:
+        print(f"⚠️ ntfy 通知发送失败: {type(e).__name__}")
+
+
 #  Telegram 推送模块
 def send_tg_message(status_icon, status_text, time_left=""):
+    send_ntfy(status_icon, status_text)
     if not TG_BOT_TOKEN or not TG_CHAT_ID:
         print("ℹ️ 未配置 TG_BOT_TOKEN 或 TG_CHAT_ID，跳过 Telegram 推送。")
         return
