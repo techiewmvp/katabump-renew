@@ -2,7 +2,7 @@ name: Katabump Auto Renew
 
 on:
   schedule:
-  - cron: '30 22 */3 * *'  # 每天 UTC 22:30 (北京时间 6:30点) 运行,根据服务到期时间自行修改
+  - cron: '30 22 * * *'  # 每天北京时间 6:30
   workflow_dispatch: # 允许手动触发
 
 jobs:
@@ -10,7 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
     
     steps:
     - uses: actions/checkout@v6
@@ -41,10 +40,20 @@ jobs:
         TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
       run: |
         xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
-          python3 app.py
+          python3 -u app.py
+
+    - name: 📸 上传截图
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: screenshots
+        path: "*.png"
+        retention-days: 3
+        if-no-files-found: warn
 
     # 更新时间到time.txt,避免90天未更新导致工作流暂停
     - name: 🕒 更新运行时间
+      if: always()
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -56,18 +65,3 @@ jobs:
           git commit -m "⏱️ Auto Update by Github Actions $(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S')"
           git push origin main
         fi
-        
-    - name: 🧹 清理旧的工作流运行记录
-      if: always()
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        runs=$(gh run list --workflow="${{ github.workflow }}" --limit=100 --json databaseId --jq '.[].databaseId')
-        count=0
-        for run_id in $runs; do
-          count=$((count + 1))
-          if [ $count -gt 1 ]; then
-            echo "删除运行记录: $run_id"
-            gh run delete $run_id || true
-          fi
-        done
