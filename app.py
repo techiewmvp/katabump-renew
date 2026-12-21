@@ -247,6 +247,9 @@ def handle_turnstile(sb) -> bool:
 
 #  账户登录
 def login(sb) -> bool:
+    if not EMAIL or not PASSWORD:
+        print("❌ 未读取到 KATABUMP_EMAIL 或 KATABUMP_PASSWORD，请检查仓库 Secrets")
+        return False
     print(f"🌐 打开登录页面: {BASE_URL}/auth/login")
     sb.uc_open_with_reconnect(BASE_URL + "/auth/login", reconnect_time=8)
     time.sleep(8)
@@ -289,14 +292,6 @@ def login(sb) -> bool:
     except Exception:
         pass
 
-    print(f"📧 填写邮箱...")
-    js_fill_input(sb, 'input[type="email"]', EMAIL)
-    time.sleep(1)
-    
-    print("🔑 填写密码...")
-    js_fill_input(sb, 'input[type="password"]', PASSWORD)
-    time.sleep(3)
-
     # 等待 Turnstile 验证框出现（最多 10 秒）
     print("⏳ 等待 Turnstile 验证框出现...")
     ts_found = False
@@ -315,8 +310,18 @@ def login(sb) -> bool:
     else:
         print("ℹ️ 未检测到 Turnstile")
 
-    print("🖱️ 敲击回车提交表单...")
-    sb.press_keys('input[name="password"]', '\n')
+    print("📧 填写邮箱和密码...")
+    sb.type('input[type="email"]', EMAIL)
+    sb.type('input[type="password"]', PASSWORD)
+    time.sleep(1)
+    lengths = [len(sb.get_attribute(f'input[type="{t}"]', "value") or "") for t in ("email", "password")]
+    print(f"🔎 输入框字符数（邮箱, 密码）: {lengths}")
+    if 0 in lengths:
+        print("❌ 输入框仍为空")
+        return False
+
+    print("🖱️ 回车提交表单...")
+    sb.press_keys('input[type="password"]', '\n')
 
     print("⏳ 等待登录跳转...")
     for _ in range(12):
