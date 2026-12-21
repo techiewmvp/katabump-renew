@@ -344,12 +344,14 @@ def login(sb) -> bool:
 # ===== 自动续期流程 =====
 
 def _read_alert(sb):
-    """读取页面第一个 Bootstrap alert 的文本，找不到返回空串"""
-    try:
-        el = sb.find_element("div.alert", timeout=4)
-        return (el.text or "").strip()
-    except Exception:
-        return ""
+    """读取可见的提示框文字，忽略“修改服务器类型”的固定警告"""
+    time.sleep(2)
+    texts = []
+    for el in sb.find_visible_elements("div.alert"):
+        t = (el.text or "").strip()
+        if t and "changing the server type" not in t.lower():
+            texts.append(t)
+    return " | ".join(texts)
 
 
 def _goto_server_detail(sb) -> bool:
@@ -568,6 +570,9 @@ def _submit_renew(sb):
             break
     else:
         print("⚠️ 等待 120 秒后弹窗仍未关闭，验证可能卡住")
+        html = sb.execute_script("return document.querySelector('div.modal.show').outerHTML;") or ""
+        html = re.sub(r'value="[^"]*"', 'value="***"', html)
+        print(f"🧩 弹窗结构: {html[:3000]}")
     time.sleep(5)
 
 
@@ -576,29 +581,6 @@ def _read_expiry(sb) -> str:
     text = sb.get_text("body") or ""
     m = re.search(r"Expiry\s*:?\s*(\d{4}-\d{2}-\d{2})", text, re.I)
     return m.group(1) if m else ""
-
-
-def _solve_altcha(sb) -> bool:
-    """勾选续期弹窗里的 ALTCHA；弹窗里没有则直接放行"""
-    box = 'div.modal.show altcha-widget input[type="checkbox"]'
-    if not sb.is_element_present("div.modal.show altcha-widget"):
-        print("ℹ️ 弹窗里没有发现 ALTCHA 组件")
-        return True
-    try:
-        sb.click(box, timeout=10)
-    except Exception as e:
-        print(f"⚠️ 点击 ALTCHA 失败: {e}")
-        return False
-    for _ in range(60):
-        time.sleep(1)
-        if sb.execute_script("""
-            var i = document.querySelector('div.modal.show input[name="altcha"]');
-            return !!(i && i.value);
-        """):
-            print("✅ ALTCHA 验证通过")
-            return True
-    print("❌ ALTCHA 验证超时")
-    return False
 
 
 def renew_server(sb) -> bool:
@@ -615,11 +597,6 @@ def renew_server(sb) -> bool:
     if not _open_renew_modal(sb):
         send_tg_message("❌", "未能打开续期弹窗")
         return False
-    if not _solve_altcha(sb):
-        sb.save_screenshot("altcha_fail.png")
-        send_tg_message("❌", "ALTCHA 验证失败")
-        return False
-
     _submit_renew(sb)
     alert = _read_alert(sb)
     print(f"📩 页面提示: {alert or '无'}")
