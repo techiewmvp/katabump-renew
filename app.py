@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 
 import os
+import re
+import sys
 import time
 import subprocess
 import requests
@@ -321,12 +323,12 @@ def login(sb) -> bool:
         time.sleep(1)
         cur_url = sb.get_current_url().split('?')[0].lower()
         page_title = sb.get_title() or ""
-        if cur_url.startswith(f"{BASE_URL}/dashboard") or "Dashboard | KataBump" in page_title.lower():
+        if cur_url.startswith(f"{BASE_URL}/dashboard") or "dashboard | katabump" in page_title.lower():
             break
 
     cur_url = sb.get_current_url().split('?')[0].lower()
     page_title = sb.get_title() or ""
-    if cur_url.startswith(f"{BASE_URL}/dashboard") or "Dashboard | KataBump" in page_title.lower():
+    if cur_url.startswith(f"{BASE_URL}/dashboard") or "dashboard | katabump" in page_title.lower():
         print(f"✅ 登录成功！(URL: {sb.get_current_url()}, Title: {page_title})")
         return True
         
@@ -349,13 +351,6 @@ def _goto_server_detail(sb) -> bool:
     """在 Dashboard 首页查找并点击 See 进入服务器详情页"""
     print("\n🖥️  正在进入服务器续期页...")
     time.sleep(5)
-
-    # 检查页面顶部是否已有"还无法续期"全局提示
-    alert_text = _read_alert(sb)
-    if alert_text and "can't renew" in alert_text.lower():
-        print(f"ℹ️  页面顶部提示: {alert_text}")
-        send_tg_message("ℹ️", "⚠️ 未到续期时间", alert_text)
-        return False
 
     # 多种选择器尝试查找 See 链接
     selectors = [
@@ -564,46 +559,73 @@ def _submit_renew(sb):
     time.sleep(8)
 
 
-def _check_renew_result(sb):
-    """读取页面 alert 提示，判断续期结果并推送 TG 通知"""
-    print("\n📋 检查续期结果...")
-    alert_text = _read_alert(sb)
-    if not alert_text:
-        time.sleep(3)
-        alert_text = _read_alert(sb)
-
-    if alert_text:
-        print(f"📩 页面提示: {alert_text}")
-        low = alert_text.lower()
-        if "can't renew" in low or "unable" in low:
-            send_tg_message("⏳", "未到续期时间", alert_text)
-        elif any(kw in low for kw in ( "renewed", "success", "extended")):
-            send_tg_message("✅", "续期成功", alert_text)
-        else:
-            send_tg_message("ℹ️", "续期操作已执行", alert_text)
-    else:
-        print("ℹ️ 未检测到明确的提示框，可能续期操作未生效")
-        send_tg_message("ℹ️", "续期操作已执行", "未检测到明确提示")
+def _read_expiry(sb) -> str:
+    """读取详情页的到期日期，读不到返回空串"""
+    text = sb.get_text("body") or ""
+    m = re.search(r"Expiry\s*:?\s*(\d{4}-\d{2}-\d{2})", text, re.I)
+    return m.group(1) if m else ""
 
 
-def renew_server(sb):
-    """登录成功后调用：自动进入详情页 -> Renew -> ALTCHA -> 提交"""
-    print("\n" + "#" * 25)
-    print("  开始自动续期流程")
-    print("#" * 25)
+def _solve_altcha(sb) -> bool:
+    """勾选续期弹窗里的 ALTCHA；弹窗里没有则直接放行"""
+    box = 'div.modal.show altcha-widget input[type="checkbox"]'
+    if not sb.is_element_present("div.modal.show altcha-widget"):
+        print("ℹ️ 弹窗里没有发现 ALTCHA 组件")
+        return True
+    try:
+        sb.click(box, timeout=10)
+    except Exception as e:
+        print(f"⚠️ 点击 ALTCHA 失败: {e}")
+        return False
+    for _ in range(60):
+        time.sleep(1)
+        if sb.execute_script("""
+            var i = document.querySelector('div.modal.show input[name="altcha"]');
+            return !!(i && i.value);
+        """):
+            print("✅ ALTCHA 验证通过")
+            return True
+    print("❌ ALTCHA 验证超时")
+    return False
 
+
+def renew_server(sb) -> bool:
+    """返回 True 表示续期成功或确实未到时间，False 表示失败"""
+    print("\n开始自动续期流程")
     if not _goto_server_detail(sb):
-        return
+        return False
+
+    before = _read_expiry(sb)
+    print(f"📅 续期前到期日: {before or '读取失败'}")
+    if "suspended" in (sb.get_text("body") or "").lower():
+        print("⚠️ 页面出现 suspended 字样，可能需要在控制台手动恢复")
 
     if not _open_renew_modal(sb):
-        return
-
-    # altcha_ok = _solve_altcha(sb)
-    # if not altcha_ok:
-    #     print("⚠️ ALTCHA 验证未通过，仍尝试提交 Renew...")
+        send_tg_message("❌", "未能打开续期弹窗")
+        return False
+    if not _solve_altcha(sb):
+        sb.save_screenshot("altcha_fail.png")
+        send_tg_message("❌", "ALTCHA 验证失败")
+        return False
 
     _submit_renew(sb)
-    _check_renew_result(sb)
+    alert = _read_alert(sb)
+    print(f"📩 页面提示: {alert or '无'}")
+    sb.save_screenshot("after_submit.png")
+
+    sb.refresh()
+    time.sleep(5)
+    after = _read_expiry(sb)
+    print(f"📅 续期后到期日: {after or '读取失败'}")
+
+    if before and after > before:
+        send_tg_message("✅", f"续期成功，到期日 {after}")
+        return True
+    if "can't renew" in alert.lower():
+        send_tg_message("⏳", "未到续期时间")
+        return True
+    send_tg_message("❌", "续期未生效，请查看日志和截图")
+    return False
 
 
 #  脚本执行入口 (可选代理)
@@ -631,11 +653,18 @@ def main():
         except Exception:
             pass
 
-        if login(sb):
-            renew_server(sb)   # 登录成功后自动续期
-        else:
-            print("\n❌ 登录失败，终止后续续期操作。")
-            send_tg_message("❌", "登录失败", "未知")
+        ok = False
+        try:
+            if login(sb):
+                ok = renew_server(sb)
+            else:
+                print("\n❌ 登录失败")
+                send_tg_message("❌", "登录失败")
+        finally:
+            sb.save_screenshot("final.png")
+
+    print("🏁 结果: " + ("正常" if ok else "失败"))
+    sys.exit(0 if ok else 1)
 
 if __name__ == "__main__":
     main()
