@@ -36,6 +36,7 @@ jobs:
       env:
         KATABUMP_EMAIL: ${{ secrets.EMAIL }}
         KATABUMP_PASSWORD: ${{ secrets.PASSWORD }}
+        NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
         TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
       run: |
